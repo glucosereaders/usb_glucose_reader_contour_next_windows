@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <chrono>
 #include <format>
 #include <iostream>
 #include <vector>
@@ -9,9 +10,28 @@
 #include <sstream>
 #include <initguid.h>
 #include <devpkey.h>
+#include <filesystem>
+#include <fstream>
 #include <string>
 
-#include "astm.h"
+//#include "astm.h"
+
+
+// ASTM E1381-95 / ANSI X3.4-1986 Control Characters
+#define SOH 0x01 // Start of Heading
+#define STX 0x02 // Start of Text
+#define ETX 0x03 // End of Text
+#define EOT 0x04 // End of Transmission
+#define ENQ 0x05 // Enquiry
+#define ACK 0x06 // Acknowledge
+#define DLE 0x10 // Data Link Escape
+#define NAK 0x15 // Negative Acknowledge
+#define SYN 0x16 // Synchronous Idle
+#define ETB 0x17 // End of Transmission Block
+
+// Format Effectors
+#define LF  0x0A // Line Feed
+#define CR  0x0D // Carriage Return
 
 // Link with required libraries for HID and device setup
 #pragma comment(lib, "hid.lib")
@@ -60,7 +80,7 @@ std::vector<std::string> split(const std::string& s, const char delimiter) {
     std::string token;
     std::stringstream ss(s);
     while (std::getline(ss, token, delimiter)) {
-        tokens.push_back(token);
+        tokens.emplace_back(token);
     }
     return tokens;
 }
@@ -179,7 +199,7 @@ void parse_frame(const std::vector<unsigned char> &buffer) {
 }
 
 
-bool write_frame(const HANDLE device_handle, const std::vector<unsigned char> &frame) {
+bool write_frame(const void *device_handle, const std::vector<unsigned char> &frame) {
     OVERLAPPED os_write = {0};
     // ZeroMemory(&osWrite, sizeof(OVERLAPPED));
 
@@ -199,7 +219,7 @@ bool write_frame(const HANDLE device_handle, const std::vector<unsigned char> &f
 
     DWORD bytes_written = 0;
 
-    BOOL write_result = WriteFile(device_handle, frame.data(), frame.size(), &bytes_written, &os_write);
+    BOOL write_result = WriteFile(const_cast<HANDLE>(device_handle), frame.data(), frame.size(), &bytes_written, &os_write);
 
     if (write_result == FALSE) {
         const DWORD error = GetLastError();
@@ -207,7 +227,7 @@ bool write_frame(const HANDLE device_handle, const std::vector<unsigned char> &f
         if (error == ERROR_IO_PENDING) {
             //std::cout << "Waiting for completion." << std::endl;
 
-            if (GetOverlappedResult(device_handle, &os_write, &bytes_written, TRUE)) {
+            if (GetOverlappedResult(const_cast<HANDLE>(device_handle), &os_write, &bytes_written, TRUE)) {
                 //std::cout << "Wrote " << bytes_written << " bytes synchronously." << std::endl;
                 write_result = TRUE;
             } else {
@@ -221,7 +241,7 @@ bool write_frame(const HANDLE device_handle, const std::vector<unsigned char> &f
     } else {
         //std::cout << "WriteFile completed immediately. Bytes written: " << bytes_written << std::endl;
 
-        if (GetOverlappedResult(device_handle, &os_write, &bytes_written, TRUE)) {
+        if (GetOverlappedResult(const_cast<HANDLE>(device_handle), &os_write, &bytes_written, TRUE)) {
             //std::cout << "Wrote " << bytes_written << " bytes synchronously." << std::endl;
             write_result = TRUE;
         } else {
@@ -244,7 +264,7 @@ void print_buffer(const std::vector<unsigned char> &read_buffer) {
     std::cout << std::dec << std::endl;
 }
 
-bool read_input_report(const HANDLE device_handle, std::vector<std::string> &records_read, unsigned int input_report_length) {
+bool read_input_report(const void *device_handle, std::vector<std::string> &records_read, unsigned int input_report_length) {
 
     std::vector<unsigned char> read_buffer(input_report_length);
     std::vector<unsigned char> frame_buffer;
@@ -261,7 +281,7 @@ bool read_input_report(const HANDLE device_handle, std::vector<std::string> &rec
 
     //std::cout << "Starting asynchronous read loop..." << std::endl;
 
-    int iteration = 1;
+   // int iteration = 1;
 
     while (true) {
 
@@ -269,7 +289,7 @@ bool read_input_report(const HANDLE device_handle, std::vector<std::string> &rec
         DWORD bytes_read = 0;
 
         // Initiate the asynchronous read
-        const BOOL success = ReadFile(device_handle, read_buffer.data(), input_report_length, &bytes_read,
+        const BOOL success = ReadFile(const_cast<HANDLE>(device_handle), read_buffer.data(), input_report_length, &bytes_read,
                                 &overlapped);
 
         //std::cout << "iteration: " << iteration++ << std::endl;
@@ -279,7 +299,7 @@ bool read_input_report(const HANDLE device_handle, std::vector<std::string> &rec
             DWORD error = GetLastError();
 
             if (error != ERROR_IO_PENDING) {
-                std::cerr << std::format("Reading failed. Error = {}", error) << " : " << get_last_error_as_string() << std::endl;
+                std::cerr << std::format("Reading failed. Error = {}", error) << " : " << error << std::endl;
                 return EXIT_FAILURE; // Exit on critical error
             }
 
@@ -290,7 +310,7 @@ bool read_input_report(const HANDLE device_handle, std::vector<std::string> &rec
 
             if (wait_result == WAIT_OBJECT_0) {
                 // Operation completed, get the result
-                if (GetOverlappedResult(device_handle, &overlapped, &bytes_read, FALSE)) {
+                if (GetOverlappedResult(const_cast<HANDLE>(device_handle), &overlapped, &bytes_read, FALSE)) {
                     //std::cout << "Async read completed. Bytes read: " << bytes_read << std::endl;
                     //std::cout << "Read buffer size: " << read_buffer.size() << std::endl;
                 } else {
@@ -303,7 +323,7 @@ bool read_input_report(const HANDLE device_handle, std::vector<std::string> &rec
         } else {
             // Read completed immediately
             //std::cout << "[Packet " << iteration << "] Data read immediately: ";
-            if (GetOverlappedResult(device_handle, &overlapped, &bytes_read, TRUE)) {
+            if (GetOverlappedResult(const_cast<HANDLE>(device_handle), &overlapped, &bytes_read, TRUE)) {
                 //std::cout << "Sync read operation completed. Bytes read: " << bytes_read << std::endl;
             } else {
                 //std::cerr << "Sync read operation not completed. Bytes read: " << bytes_read << ". Error = " << GetLastError() << std::endl;
@@ -328,7 +348,7 @@ bool read_input_report(const HANDLE device_handle, std::vector<std::string> &rec
                 auto it = std::ranges::find(read_buffer, 0x0d);
                 frame_buffer.insert(frame_buffer.end(), read_buffer.begin() + 5, it);
                 // append to records and return
-                records_read.push_back(std::string (frame_buffer.begin(), frame_buffer.end()));
+                records_read.emplace_back(frame_buffer.begin(), frame_buffer.end());
                 frame_buffer.clear();
                 break;
             }
@@ -337,7 +357,7 @@ bool read_input_report(const HANDLE device_handle, std::vector<std::string> &rec
                 auto it = std::ranges::find(read_buffer, 0x0d);
                 frame_buffer.insert(frame_buffer.end(), read_buffer.begin() + 5, it);
                 // append to records and continue
-                records_read.push_back(std::string (frame_buffer.begin(), frame_buffer.end()));
+                records_read.emplace_back(frame_buffer.begin(), frame_buffer.end());
                 frame_buffer.clear();
                 continue;
             }
@@ -356,7 +376,7 @@ bool read_input_report(const HANDLE device_handle, std::vector<std::string> &rec
                     auto it = std::ranges::find(read_buffer, 0x0d);
                     frame_buffer.insert(frame_buffer.end(), read_buffer.begin() + 6, it);
                     // append to records and return
-                    records_read.push_back(std::string (frame_buffer.begin(), frame_buffer.end()));
+                    records_read.emplace_back(frame_buffer.begin(), frame_buffer.end());
                     frame_buffer.clear();
                     break;
                 }
@@ -376,7 +396,7 @@ bool read_input_report(const HANDLE device_handle, std::vector<std::string> &rec
                     }
                     frame_buffer.insert(frame_buffer.end(), read_buffer.begin() + 6, it);
                     // add to record and return
-                    records_read.push_back(std::string (frame_buffer.begin(), frame_buffer.end()));
+                    records_read.emplace_back(frame_buffer.begin(), frame_buffer.end());
                     frame_buffer.clear();
                     break;
                 }
@@ -389,7 +409,7 @@ bool read_input_report(const HANDLE device_handle, std::vector<std::string> &rec
                     auto it = std::ranges::search(read_buffer, end_chars).begin();
                     frame_buffer.insert(frame_buffer.end(), read_buffer.begin() + 6, it);
                     // add to record and return
-                    records_read.push_back(std::string (frame_buffer.begin(), frame_buffer.end()));
+                    records_read.emplace_back(frame_buffer.begin(), frame_buffer.end());
                     frame_buffer.clear();
                     break;
                 }
@@ -411,7 +431,7 @@ bool read_input_report(const HANDLE device_handle, std::vector<std::string> &rec
     //std::cout << "Cleaning up i/o..." << std::endl;
 
     // 9. Clean exit
-    CancelIo(device_handle);
+    CancelIo(const_cast<HANDLE>(device_handle));
     CloseHandle(overlapped.hEvent);
     // CloseHandle(deviceHandle);
     //std::cout << "Done." << std::endl;
@@ -422,7 +442,7 @@ bool read_input_report(const HANDLE device_handle, std::vector<std::string> &rec
 
 
 
-bool send_command(const HANDLE device_handle, const unsigned char command_char, const unsigned int length) {
+bool send_command(const void *device_handle, const unsigned char command_char, const unsigned int length) {
     //std::cout << "Sending " << command_char << " command" << std::endl;
 
     std::vector<unsigned char> command_buffer(length, 0);
@@ -433,6 +453,115 @@ bool send_command(const HANDLE device_handle, const unsigned char command_char, 
 }
 
 
+bool print_device_information(const void *device_handle, const HIDP_CAPS &capabilities) {
+
+    std::cout << "Device information:" << std::endl;
+
+    // Get attributes
+    HIDD_ATTRIBUTES attributes;
+    attributes.Size = sizeof(attributes);
+    const BOOLEAN got_attributes = HidD_GetAttributes(const_cast<HANDLE>(device_handle), &attributes);
+
+    if (got_attributes == FALSE) {
+        std::cerr << "Error getting attributes." << std::endl;
+        std::cerr << "Last error: " << GetLastError() << std::endl;
+        return false;
+    }
+
+    std::cout << "Attribute - Vendor ID: " << attributes.VendorID << std::endl;
+    std::cout << "Attribute - Product ID: " << attributes.ProductID << std::endl;
+    std::cout << "Attribute - Version number: " << attributes.VersionNumber << std::endl;
+    std::cout << "Attribute - Size: " << attributes.Size << std::endl;
+
+
+    constexpr ULONG indexed_string_length = 256;
+    wchar_t indexed_string[indexed_string_length];
+
+    if (!HidD_GetIndexedString(const_cast<HANDLE>(device_handle), 1, &indexed_string, indexed_string_length)) {
+        std::cerr << "Error getting indexed string." << std::endl;
+        std::cerr << "Last error: " << GetLastError() << std::endl;
+        return false;
+    }
+    std::wcout << "Indexed string (1): " << indexed_string << std::endl;
+
+    if (!HidD_GetIndexedString(const_cast<HANDLE>(device_handle), 2, &indexed_string, indexed_string_length)) {
+        std::cerr << "Error getting indexed string." << std::endl;
+        std::cerr << "Last error: " << GetLastError() << std::endl;
+        return false;
+    }
+    std::wcout << "Indexed string (2): " << indexed_string << std::endl;
+
+    if (!HidD_GetIndexedString(const_cast<HANDLE>(device_handle), 3, &indexed_string, indexed_string_length)) {
+        std::cerr << "Error getting indexed string." << std::endl;
+        std::cerr << "Last error: " << GetLastError() << std::endl;
+        return false;
+    }
+    std::wcout << "Indexed string (3): " << indexed_string << std::endl;
+
+    if (!HidD_GetIndexedString(const_cast<HANDLE>(device_handle), 4, &indexed_string, indexed_string_length)) {
+        std::cerr << "Error getting indexed string." << std::endl;
+        std::cerr << "Last error: " << GetLastError() << std::endl;
+        return false;
+    }
+    std::wcout << "Indexed string (4): " << indexed_string << std::endl;
+
+    if (!HidD_GetIndexedString(const_cast<HANDLE>(device_handle), 5, &indexed_string, indexed_string_length)) {
+        std::cerr << "Error getting indexed string." << std::endl;
+        std::cerr << "Last error: " << GetLastError() << std::endl;
+        return false;
+    }
+    std::wcout << "Indexed string (5): " << indexed_string << std::endl;
+
+
+    if (capabilities.NumberFeatureValueCaps > 0 || capabilities.FeatureReportByteLength > 0) {
+        const ULONG buffer_length = capabilities.FeatureReportByteLength + 1;
+        auto report_buffer = static_cast<PCHAR>(malloc(buffer_length));
+        memset(report_buffer, 0x00, buffer_length);
+        report_buffer[0] = 1;
+
+        if (HidD_GetFeature(const_cast<HANDLE>(device_handle), &report_buffer, buffer_length) != FALSE) {
+            std::cout << "Feature report retrieved" << std::endl;
+            // todo: print feature report
+        } else {
+            std::cerr << "Feature report not retrieved" << std::endl;
+            return false;
+        }
+        free(report_buffer);
+    }
+
+    return true;
+}
+
+std::string create_file_name() {
+
+    const auto now = std::chrono::system_clock::now();
+    const auto today = std::chrono::floor<std::chrono::days>(now);
+    const std::chrono::year_month_day ymd{today};
+    const auto year = static_cast<int>(ymd.year());
+    const auto month = static_cast<unsigned>(ymd.month());
+    const auto day = static_cast<unsigned>(ymd.day());
+
+    std::ostringstream oss;
+    oss << "glucose_data_" << year << "-" << month << "-" << day << ".csv";
+
+    return oss.str();
+}
+
+bool delete_file(const std::string &file_name) {
+    try {
+        // Attempt to remove the file
+        if (std::filesystem::remove(file_name)) {
+            std::cout << "File '" << file_name << "' deleted successfully." << std::endl;
+        } else {
+            std::cout << "Error: File '" << file_name << "' not found or could not be deleted." << std::endl;
+        }
+    } catch (const std::filesystem::filesystem_error& ex) {
+        // Catch potential exceptions, such as permission issues
+        std::cerr << "Filesystem error: " << ex.what() << std::endl;
+        return false;
+    }
+    return true;
+}
 
 int main() {
 
@@ -539,7 +668,7 @@ int main() {
             if (vid_as_ushort != target_vid && pid_as_ushort != target_pid) {
                 // std::cout << "Skipping device" << std::endl;
             } else {
-                std::cout << "Found device with vendor id amd product id match" << std::endl;
+                // std::cout << "Found device with vendor id amd product id match" << std::endl;
 
                 // Create device file for read and write in overlapped mode
                 device_handle = CreateFile(dev_interface_detail_data->DevicePath, GENERIC_READ | GENERIC_WRITE,
@@ -555,14 +684,15 @@ int main() {
                     if (HidD_GetAttributes(device_handle, &attributes) && attributes.VendorID == target_vid &&
                         attributes.
                         ProductID == target_pid) {
+                        // TODO: Redundant ?
                         free(dev_interface_detail_data);
-                        std::cout << "Device vendor id amd product id attribute match ok" << std::endl;
+                        // std::cout << "Device vendor id amd product id attribute match ok" << std::endl;
                         break;
                     }
-                    std::cerr << "Fail 343";
+                    std::cerr << "Device vendor id and product id attributes don't match property values and expected ids";
                     return EXIT_FAILURE;
                 }
-                std::cerr << "Fail 234324";
+                std::wcerr << "Failed to create device file for device path: " << dev_interface_detail_data->DevicePath << std::endl;
                 return EXIT_FAILURE;
             }
         }
@@ -580,7 +710,7 @@ int main() {
     // Cleanup
     SetupDiDestroyDeviceInfoList(dev_info_set);
 
-    // Destroy driver info list??
+    // TODO: Destroy driver info list??
 
 
     if (device_handle == INVALID_HANDLE_VALUE) {
@@ -589,17 +719,17 @@ int main() {
     }
     std::cout << "Successfully connected to Contour Next device." << std::endl;
 
+
+    // TODO: unnecessary?
+    // TODO: find out how to reset communications with device at startup
     // Flush unread input reports
     BOOLEAN flush_success = HidD_FlushQueue(device_handle);
-
-    if (flush_success != FALSE) {
-        printf("HID input queue purged successfully.\n");
-    } else {
+    if (flush_success == FALSE) {
         printf("Failed to purge HID input queue. Error code: %lu\n", GetLastError());
     }
 
 
-    // Prepare for communication
+    // Get capabilities
     PHIDP_PREPARSED_DATA preparsed_data;
     if (!HidD_GetPreparsedData(device_handle, &preparsed_data)) {
         std::cerr << "Error getting preparsed data." << std::endl;
@@ -609,76 +739,14 @@ int main() {
     HIDP_CAPS caps;
     (void) HidP_GetCaps(preparsed_data, &caps);
 
+    // TODO: print capabilities?
+
     // todo: try HidP_GetValueCaps for input and output reports, try HidP_GetData or HidP_GetUsageValue
 
-
-    // Get attributes
-    HIDD_ATTRIBUTES attributes;
-    attributes.Size = sizeof(attributes);
-    BOOLEAN success = HidD_GetAttributes(device_handle, &attributes);
-    if (!success) {
-        std::cerr << "Error getting attributes." << std::endl;
-        std::cerr << "Last error: " << GetLastError() << std::endl;
-        return EXIT_FAILURE;
-    }
-    std::cout << "Attribute - Vendor ID: " << attributes.VendorID << std::endl;
-    std::cout << "Attribute - Product ID: " << attributes.ProductID << std::endl;
-    std::cout << "Attribute - Version number: " << attributes.VersionNumber << std::endl;
-    std::cout << "Attribute - Size: " << attributes.Size << std::endl;
-
-    wchar_t buffer1[256];
-    ULONG buffer1_length = sizeof(buffer1);
-    if (!HidD_GetIndexedString(device_handle, 1, &buffer1, buffer1_length)) {
-        std::cerr << "Error getting indexed string." << std::endl;
-        std::cerr << "Last error: " << GetLastError() << std::endl;
-        return EXIT_FAILURE;
-    }
-    std::wcout << "Indexed string (1): " << buffer1 << std::endl;
-
-    if (!HidD_GetIndexedString(device_handle, 2, &buffer1, buffer1_length)) {
-        std::cerr << "Error getting indexed string." << std::endl;
-        std::cerr << "Last error: " << GetLastError() << std::endl;
-        return EXIT_FAILURE;
-    }
-    std::wcout << "Indexed string (2): " << buffer1 << std::endl;
-
-    if (!HidD_GetIndexedString(device_handle, 3, &buffer1, buffer1_length)) {
-        std::cerr << "Error getting indexed string." << std::endl;
-        std::cerr << "Last error: " << GetLastError() << std::endl;
-        return EXIT_FAILURE;
-    }
-    std::wcout << "Indexed string (3): " << buffer1 << std::endl;
-
-    if (!HidD_GetIndexedString(device_handle, 4, &buffer1, buffer1_length)) {
-        std::cerr << "Error getting indexed string." << std::endl;
-        std::cerr << "Last error: " << GetLastError() << std::endl;
-        return EXIT_FAILURE;
-    }
-    std::wcout << "Indexed string (4): " << buffer1 << std::endl;
-
-    if (!HidD_GetIndexedString(device_handle, 5, &buffer1, buffer1_length)) {
-        std::cerr << "Error getting indexed string." << std::endl;
-        std::cerr << "Last error: " << GetLastError() << std::endl;
-        return EXIT_FAILURE;
-    }
-    std::wcout << "Indexed string (5): " << buffer1 << std::endl;
-
-
-    if (caps.NumberFeatureValueCaps > 0 || caps.FeatureReportByteLength > 0) {
-        ULONG buffer_length = caps.FeatureReportByteLength + 1;
-        auto report_buffer = static_cast<PCHAR>(malloc(buffer_length));
-        memset(report_buffer, 0x00, buffer_length);
-        report_buffer[0] = 1;
-        if (HidD_GetFeature(device_handle, &report_buffer, buffer_length) != FALSE) {
-            std::cout << "Feature report retrieved" << std::endl;
-        } else {
-            std::cerr << "Feature report not retrieved" << std::endl;
-            return EXIT_FAILURE;
-        }
-        free(report_buffer);
-    } else {
-        std::cout << "No feature report(s) found for device" << std::endl;
-    }
+    // Print device information
+//    if (!print_device_information(device_handle, caps)) {
+//        return EXIT_FAILURE;
+//    }
 
 
     // Let's go
@@ -704,24 +772,27 @@ int main() {
     }
 
     std::string header = header_record[0];
-    std::cout << "Read: " << string_to_hex_stringstream(header) << std::endl;
-    std::cout << "Read " << header.size() << " bytes." << std::endl;
-    std::cout << "Record: " << header << std::endl;
+    //std::cout << "Read: " << string_to_hex_stringstream(header) << std::endl;
+    //std::cout << "Read " << header.size() << " bytes." << std::endl;
+
 
     if (header[1] != 'H') {
         std::cout << "Couldn't find header" << std::endl;
         return EXIT_FAILURE;
     }
 
+    std::cout << "Found header record" << std::endl;
+    std::cout << "Record: " << header << std::endl;
+
     std::vector<std::string> header_tokens = split(header, '|');
-    for (const auto& token : header_tokens) {
-        std::cout << "Found token: " << token << std::endl;
-    }
+    // for (const auto& token : header_tokens) {
+    //     std::cout << "Found token: " << token << std::endl;
+    // }
     unsigned int measurements_on_device = std::stoul(header_tokens[6]);
-    std::cout << "Expecting " << measurements_on_device << " measurements" << std::endl;
+
 
     if (measurements_on_device == 0) {
-        std::cout << "No measurements" << std::endl;
+        std::cout << "No measurements found on device" << std::endl;
         return EXIT_FAILURE;
     }
 
@@ -741,31 +812,54 @@ int main() {
     }
 
     header = next_records[0];
-    std::cout << "Header record - " << std::endl;
-    std::cout << "Read: " << string_to_hex_stringstream(header) << std::endl;
-    std::cout << "Read " << header.size() << " bytes." << std::endl;
-    std::cout << "Record: " << header << std::endl;
 
     if (header[1] != 'H') {
-        std::cout << "Couldn't find header" << std::endl;
+        std::cout << "Expected header record" << std::endl;
         return EXIT_FAILURE;
     }
+
+    std::cout << "Header record:" << std::endl;
+    //std::cout << "Read: " << string_to_hex_stringstream(header) << std::endl;
+    //std::cout << "Read " << header.size() << " bytes." << std::endl;
+    std::cout << "Record: " << header << std::endl;
 
     std::string patient = next_records[1];
-    std::cout << "Patient record - " << std::endl;
-    std::cout << "Read: " << string_to_hex_stringstream(patient) << std::endl;
-    std::cout << "Read " << patient.size() << " bytes." << std::endl;
-    std::cout << "Record: " << patient << std::endl;
 
     if (patient[1] != 'P') {
-        std::cout << "Couldn't find patient" << std::endl;
+        std::cerr << "Expected patient record" << std::endl;
         return EXIT_FAILURE;
     }
+
+    std::cout << "Patient record :" << std::endl;
+    //std::cout << "Read: " << string_to_hex_stringstream(patient) << std::endl;
+    //std::cout << "Read " << patient.size() << " bytes." << std::endl;
+    std::cout << "Record: " << patient << std::endl;
+
 
     // Send ACK
     if (!send_command(device_handle, ACK, caps.OutputReportByteLength)) {
         return EXIT_FAILURE;
     }
+
+    std::cout << "Reading " << measurements_on_device << " measurements" << std::endl;
+
+    std::string file_name = create_file_name();
+
+    // Delete file
+
+    if (!delete_file(file_name)) {
+        return EXIT_FAILURE;
+    };
+
+    // Create and open file
+    std::ofstream output_file(file_name);
+
+    if (!output_file.is_open()) {
+        std::cerr << "Error opening file: " << file_name << std::endl;
+        return EXIT_FAILURE;
+    }
+
+    output_file << "date_time,mmol_l,meal_ctx" << std::endl;
 
     // Read measurements
     for (unsigned int i = 0; i < measurements_on_device; i++) {
@@ -789,11 +883,56 @@ int main() {
             return EXIT_FAILURE;
         }
 
+        // todo: extract data
+
+        std::vector<std::string> measurement_tokens = split(measurement, '|');
+
+        // write to file
+        // Format: yyyy-MM-dd HH:mm:ss
+        std::stringstream timestamp;
+        timestamp << measurement_tokens[8][0] << measurement_tokens[8][1] << measurement_tokens[8][2] << measurement_tokens[8][3] << "-";
+        timestamp << measurement_tokens[8][4] << measurement_tokens[8][5] << "-";
+        timestamp << measurement_tokens[8][6] << measurement_tokens[8][7] << " ";
+        timestamp << measurement_tokens[8][8] << measurement_tokens[8][9] << ":";
+        timestamp << measurement_tokens[8][10] << measurement_tokens[8][11] << ":";
+        timestamp << measurement_tokens[8][12] << measurement_tokens[8][13];
+
+        std::stringstream meal_ctx;
+        if (measurement_tokens[6][1] == '/') {
+            std::string val;
+            switch (measurement_tokens[6][0]) {
+                case 'B': {
+                    val = "Preprandial";
+                    break;
+                }
+                case 'A': {
+                    val = "Postprandial";
+                    break;
+                }
+                case 'F': {
+                    val = "Fasting";
+                    break;
+                }
+                default: {
+                    val = "Unknown";
+                    break;
+                }
+            }
+            meal_ctx << "," << val;
+        }
+        output_file << timestamp.str() << "," << measurement_tokens[3] << meal_ctx.str() << std::endl;
+
         // Send ACK
         if (!send_command(device_handle, ACK, caps.OutputReportByteLength)) {
             return EXIT_FAILURE;
         }
     }
+
+    // TODO: check that close succeeded?
+    output_file.close();
+
+    // TODO: delete file on errors or incomplete read?
+
 
     // Read response
     std::vector<std::string> last_record;
@@ -807,12 +946,14 @@ int main() {
     const std::string& termination = last_record[0];
     //std::cout << "Read: " << string_to_hex_stringstream(termination) << std::endl;
     //std::cout << "Read " << termination.size() << " bytes." << std::endl;
-    std::cout << "Record: " << termination << std::endl;
 
     if (termination[1] != 'L') {
         std::cout << "Expected termination record" << std::endl;
         return EXIT_FAILURE;
     }
+
+    std::cout << "Termination record:" << std::endl;
+    std::cout << "Record: " << termination << std::endl;
 
     // Send ACK
     if (!send_command(device_handle, ACK, caps.OutputReportByteLength)) {
