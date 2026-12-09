@@ -628,7 +628,13 @@ bool delete_file(const std::string &file_name) {
     return true;
 }
 
-int main() {
+int main(int argc, const char *argv[]) {
+
+    if (!parse_options(argv)) {
+        return EXIT_FAILURE;
+    }
+
+
     // Find the HID device path
     GUID hid_guid;
     HidD_GetHidGuid(&hid_guid); // GUID for HID class
