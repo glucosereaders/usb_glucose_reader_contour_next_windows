@@ -1,21 +1,33 @@
-cmake_minimum_required(VERSION 4.1)
+cmake_minimum_required(VERSION 3.22)
 project(read_data_from_contour_next_hid)
 
 set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 
-#find_library(HID_LIBRARY_PATH NAMES hid)
-#
-#if(HID_LIBRARY_PATH)
-#    message(STATUS "Found hid.lib: ${HID_LIBRARY_PATH}")
-#    # Link the found library to your target
-#    target_link_libraries(read_data_from_contour_next_hid PRIVATE ${HID_LIBRARY_PATH})
-#else()
-#    message(FATAL_ERROR "hid.lib not found. Ensure WDK is installed.")
-#endif()
+
+
+include(FetchContent)
+
+FetchContent_Declare(
+        argh
+        GIT_REPOSITORY https://github.com/adishavit/argh.git
+        GIT_TAG        master
+)
+
+# Disable argh's own tests and examples so they don't clutter your build
+set(BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+
+# Download and make the 'argh' target available
+FetchContent_MakeAvailable(argh)
+
 
 add_executable(read_data_from_contour_next_hid main.cpp
         astm.h
 )
+
+target_include_directories(read_data_from_contour_next_hid PRIVATE "${argh_INCLUDE_DIR}")
 
 # Link Win32 libraries
 # user32: Standard Windows User API
@@ -25,6 +37,7 @@ target_link_libraries(read_data_from_contour_next_hid PRIVATE
         user32
         hid
         setupapi
+        argh
 )
 
 # Encoding set to Unicode is standard for modern Windows Apps
